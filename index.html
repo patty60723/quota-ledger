@@ -4533,7 +4533,7 @@ function demoLedger(){
   const categories = Object.fromEntries([
     cat("d-food", "餐飲", "expense", 8000), cat("d-move", "交通", "expense", 3000, { yearlyLimit: 36000 }), cat("d-fun", "娛樂", "expense", 2500),
     cat("d-home", "日常用品", "expense", 2000), cat("d-rent", "房租", "expense", 15000, { toPool: false }), cat("d-phone", "電信", "expense", 499, { toPool: false }),
-    cat("d-cloth", "服飾", "expense", 3000), cat("d-tech", "3C 用品", "expense", 2000), cat("d-med", "醫療", "expense", null), cat("d-pay", "薪資", "income", null), cat("d-other", "其他收入", "income", null)
+    cat("d-cloth", "服飾", "expense", 3000), cat("d-tech", "3C 用品", "expense", 3500, { yearlyLimit: 4000 }), cat("d-pet", "寵物", "expense", 2500), cat("d-med", "醫療", "expense", null), cat("d-pay", "薪資", "income", null), cat("d-other", "其他收入", "income", null)
   ].map(([id, c], i) => [id, { ...c, sort: i }]));
   const ym = (y, m) => `${y}-${pad(m)}`, months = {}, runs = {};
   const recurring = {
@@ -4592,7 +4592,7 @@ function demoLedger(){
   }
   // this month: a concert pushes 娛樂 over its limit, and 日常用品 is close to its limit
   const yday = now.getDate() > 1 ? ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) : today;
-  add(yday, "expense", "d-fun", 2200, "演唱會門票", "want"); add(yday, "expense", "d-home", 1500, "吸塵器濾網", "need");
+  add(yday, "expense", "d-fun", 2200, "演唱會門票", "want"); add(yday, "expense", "d-home", 1500, "吸塵器濾網", "need"); add(yday, "expense", "d-pet", 450, "貓砂", "need");
   const instStart = new Date(now.getFullYear(), now.getMonth() - 2, 8);
   const installments = { "d-i1": { id: "d-i1", title: "換手機", categoryId: "d-tech", total: 18000, n: 12, per: 1500, first: 1500, date: ymd(instStart), startPeriod: ym(instStart.getFullYear(), instStart.getMonth() + 1), status: "active", createdAt: instStart.getTime(), nw: "need" } };
   // more installments so every state shows: one still being paid, two paid up (fold under 已繳完), one paid off early (已結束)
@@ -4613,7 +4613,7 @@ function demoLedger(){
   const adjustments = {}; let nb = 0; const borrow = (k, to, from, amount) => { const d = new Date(now.getFullYear(), now.getMonth() - k, 18), per = ym(d.getFullYear(), d.getMonth() + 1), at = d.getTime(), i = ++nb;
     adjustments[`d-b${i}a`] = { id: `d-b${i}a`, kind: "borrow-cat", categoryId: to, period: per, amount, peer: from, txId: `d-bt${i}`, at };
     adjustments[`d-b${i}b`] = { id: `d-b${i}b`, kind: "borrow-cat", categoryId: from, period: per, amount: -amount, peer: to, txId: `d-bt${i}`, at }; };
-  if(now.getMonth() >= 2){ borrow(2, "d-food", "d-fun", 1200); borrow(1, "d-food", "d-home", 800); borrow(1, "d-fun", "d-food", 500); }
+  if(now.getMonth() >= 2){ borrow(2, "d-food", "d-fun", 1200); borrow(1, "d-food", "d-home", 800); borrow(1, "d-fun", "d-food", 500); borrow(2, "d-home", "d-cloth", 300); borrow(0, "d-home", "d-cloth", 400); }
   const wishes = {
     "d-w1": { id: "d-w1", name: "降噪耳機", url: "", categoryId: "d-fun", need: "want", price: 6990, deadline: "", note: "", addedOn: ago(2), createdAt: stamp(ago(2)) },
     "d-w2": { id: "d-w2", name: "電動牙刷", url: "", categoryId: "d-home", need: "need", price: 1290, deadline: ago(-20), note: "", addedOn: ago(12), createdAt: stamp(ago(12)) },
