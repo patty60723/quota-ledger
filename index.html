@@ -1537,6 +1537,9 @@ nav.tabs button[aria-current="page"]{color:var(--accent);font-weight:700}
 .instdone > summary::after{content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px);transition:transform .15s}
 .instdone[open] > summary::after{transform:rotate(-135deg) translateY(-1px)}
 .instdone[open] > summary{border-bottom:1px solid var(--line)}
+.section-head h2 .hsm{font-size:12px;font-weight:400;color:var(--muted);margin-left:var(--space-1)}
+#borrow-stat .bc{padding-right:var(--space-4)}
+#borrow-stat .bc .bm{line-height:1.5}
 </style>
 
 <div class="wrap" id="app"></div>
@@ -2198,7 +2201,10 @@ function openOverspend(s, byCategory){
   const c = state.categories[s.categoryId]; const p = periodOf(s.date); const L = periodLabel(p);
   const over = overOf(s);
   if(!over){ setPending(s, false); render(); toast("已經沒有超支了"); return; }
-  const lenders = cats("expense").filter(x => x.id!==c.id && x.monthlyLimit).map(x => ({x, left: budgetOf(x, p).avail})).filter(o => o.left >= over).sort((a,b)=>b.left-a.left);
+  // who can lend: categories with a monthly limit and enough left. Ones that also have a yearly limit go last (lending their room
+  // makes it harder to stay inside the year), so the first pick is a category without one; within each group, most left first
+  const lenders = cats("expense").filter(x => x.id!==c.id && x.monthlyLimit).map(x => ({x, left: budgetOf(x, p).avail, yr: !!x.yearlyLimit})).filter(o => o.left >= over)
+    .sort((a,b)=> (a.yr - b.yr) || b.left - a.left);
   const next = shift(p,1); const nb = budgetOf(c, next); const pool = poolBalance();
   // savings are the last resort: only once no category can lend and 已節省結餘 can't cover it
   const jarOpen = !lenders.length && pool < over;
@@ -2211,7 +2217,7 @@ function openOverspend(s, byCategory){
     <div class="hint over">${byCategory ? "" : `${s.title && s.title!==c.name ? `「${esc(s.title)}」` : "這筆支出"}讓`}${esc(c.name)}在 ${L.title} 超出 <b class="num">${money(over)}</b>。這筆錢要從哪裡補？</div>
     <div class="opts">
       <div class="opt"><div class="k"><b>跟其他類別借</b><span>本期那個類別的額度會少 ${moneyShort(over)}</span></div>
-        ${lenders.length ? `<div class="optrow"><select id="o-cat" aria-label="借用的類別">${lenders.map(o=>`<option value="${esc(o.x.id)}">${esc(o.x.name)}（還剩 ${moneyShort(o.left)}）</option>`).join("")}</select><button class="btn" data-o="cat">借這個</button></div>`
+        ${lenders.length ? `<div class="optrow"><select id="o-cat" aria-label="借用的類別">${lenders.map(o=>`<option value="${esc(o.x.id)}">${esc(o.x.name)}（還剩 ${moneyShort(o.left)}${o.yr ? ` · 有年度預算${yearUsed(o.x, p.y) > o.x.yearlyLimit ? "，已超過" : ""}` : ""}）</option>`).join("")}</select><button class="btn" data-o="cat">借這個</button></div>`
           : `<span class="small muted">沒有類別還剩 ${moneyShort(over)} 以上</span>`}</div>
       <div class="opt"><div class="k"><b>跟下個月借</b><span>${esc(c.name)}在 ${next.m} 月期${nb.avail - over >= 0 ? `會剩 ${moneyShort(nb.avail - over)}` : `會超出 ${moneyShort(over - nb.avail)}`}</span></div><button class="btn" data-o="next">借下個月</button></div>
       <div class="opt"><div class="k"><b>動用已節省結餘</b><span>目前結餘 ${moneyShort(pool)}${pool>=over?`，動用後剩 ${moneyShort(pool-over)}`:"，不夠補這筆"}</span></div><button class="btn" data-o="pool" ${pool>=over?"":"disabled"}>動用結餘</button></div>
@@ -2226,6 +2232,35 @@ function openOverspend(s, byCategory){
       closeSheet(); render(); showRealloc(c, ch, fromId, before, after, next);
     }));
   });
+}
+// how much each category borrowed from other categories in a year (kind "borrow-cat" adjustments come in pairs: + for the borrower, − for the lender)
+function borrowStats(Y){
+  const out = {};
+  Object.values(state.adjustments).forEach(a => { if(a.kind !== "borrow-cat" || !String(a.period || "").startsWith(Y + "-")) return;
+    const e = out[a.categoryId] ||= { in: 0, out: 0, months: {}, from: {}, events: [] };
+    if(a.amount > 0){ e.in += a.amount; e.months[a.period] = (e.months[a.period] || 0) + a.amount; e.from[a.peer] = (e.from[a.peer] || 0) + a.amount; e.events.push(a); }
+    else e.out -= a.amount; });
+  return out;
+}
+function borrowSection(p){
+  const st = borrowStats(p.y); const ids = Object.keys(st).filter(id => st[id].in > 0).sort((a, b) => st[b].in - st[a].in);
+  if(!ids.length) return "";
+  const k = pkey(p);
+  return `<div class="section" id="borrow-stat"><div class="section-head"><h2>類別間借款 <small class="hsm">${p.y} 年</small></h2></div>
+    <p class="budcount">各類別今年跟別的類別借了多少，可以拿來調整每月預算。點一個類別看明細。</p>
+    <div class="card budc">${ids.map(id => { const e = st[id], c = state.categories[id], n = Object.keys(e.months).length;
+      const main = Object.entries(e.from).sort((x, y) => y[1] - x[1])[0];
+      return `<button class="bc" data-borrow="${esc(id)}" data-y="${p.y}"><span class="dot sm ${catTint(c)}">${catMark(c, catName(id))}</span><span class="n"><span class="t">${esc(catName(id))}</span></span><span class="v num">${moneyShort(e.in)}</span>
+        <span class="bm num">${n} 個月有借 · 平均每次 ${moneyShort(Math.round(e.in / n))}${e.months[k] ? ` · 本期 ${moneyShort(e.months[k])}` : ""}<br>主要跟${esc(catName(main[0]))}借 ${moneyShort(main[1])}${e.out ? ` · 也借出 ${moneyShort(e.out)}` : ""}</span></button>`; }).join("")}</div></div>`;
+}
+function openBorrowList(id, Y){
+  const e = borrowStats(Y)[id]; if(!e) return;
+  const rows = e.events.sort((a, b) => b.period.localeCompare(a.period) || (b.at || 0) - (a.at || 0)).map(a => {
+    const t = a.txId && (findTx(a.txId) || state.installments[a.txId]); const what = t ? (t.title || catName(t.categoryId)) : "";
+    return `<div class="rl"><span class="n">${+a.period.slice(5)} 月 · 跟${esc(catName(a.peer))}借${what ? `<br><small class="muted">${esc(what)}超出</small>` : ""}</span><b class="num">${money(a.amount)}</b></div>`; }).join("");
+  openSheet(`<div class="hd"><h2>${esc(catName(id))}・${Y} 年借款</h2><button class="btn ghost" data-x>關閉</button></div>
+    <p class="small muted" style="margin:0">共借了 <b class="num">${money(e.in)}</b>，${Object.keys(e.months).length} 個月有借。</p>
+    <div class="card rlist">${rows}</div>`, sheet => { $("[data-x]", sheet).addEventListener("click", closeSheet); });
 }
 // after moving budget around: show each number that changed, and that nothing was added
 function showRealloc(c, ch, fromId, b, a, next){
@@ -2869,7 +2904,7 @@ function viewReport(){
     const bc = budgetCats(); const hot = bc.filter(c => needsAttention(c, viewPeriod)).length;
     return reportMode() + periodNav() + insight + seg + burnSection(viewPeriod) + `<div class="section" id="budget-all"><div class="section-head"><h2>預算進度</h2><button class="link" data-set="budget">調整預算${icon("chev","sm")}</button></div>
       <p class="budcount">${bc.length} 個類別${hot ? ` · ${hot} 個需要注意` : ""}</p>
-      <div class="card budc">${budgetCompact(viewPeriod)}</div></div>`;
+      <div class="card budc">${budgetCompact(viewPeriod)}</div></div>${borrowSection(viewPeriod)}`;
   }
   return reportMode() + periodNav() + insight + seg + `
     <div class="section"><div class="section-head"><h2>${icon("report")}支出分類</h2><div class="seg mini" role="tablist" aria-label="支出分類顯示方式">
@@ -4496,7 +4531,7 @@ function demoLedger(){
   const now = new Date(), today = todayStr(), stamp = d => new Date(d + "T12:00:00").getTime();
   const cat = (id, name, type, limit, extra) => [id, { id, name, type, monthlyLimit: limit, warn: !!limit, toPool: !!limit, sort: 0, archived: false, ...extra }];
   const categories = Object.fromEntries([
-    cat("d-food", "餐飲", "expense", 8000), cat("d-move", "交通", "expense", 2000), cat("d-fun", "娛樂", "expense", 2500),
+    cat("d-food", "餐飲", "expense", 8000), cat("d-move", "交通", "expense", 3000, { yearlyLimit: 36000 }), cat("d-fun", "娛樂", "expense", 2500),
     cat("d-home", "日常用品", "expense", 2000), cat("d-rent", "房租", "expense", 15000, { toPool: false }), cat("d-phone", "電信", "expense", 499, { toPool: false }),
     cat("d-cloth", "服飾", "expense", 3000), cat("d-tech", "3C 用品", "expense", 2000), cat("d-med", "醫療", "expense", null), cat("d-pay", "薪資", "income", null), cat("d-other", "其他收入", "income", null)
   ].map(([id, c], i) => [id, { ...c, sort: i }]));
@@ -4574,6 +4609,11 @@ function demoLedger(){
     "d-j2": { id: "d-j2", name: "緊急預備金", freq: "week", amount: 500, day: 1, base: 0, since, createdAt: start.getTime() }
   };
   const ago = k => ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - k));
+  // earlier months in which 餐飲 and 娛樂 ran out and borrowed from other categories (shows in 預算進度 → 類別間借款)
+  const adjustments = {}; let nb = 0; const borrow = (k, to, from, amount) => { const d = new Date(now.getFullYear(), now.getMonth() - k, 18), per = ym(d.getFullYear(), d.getMonth() + 1), at = d.getTime(), i = ++nb;
+    adjustments[`d-b${i}a`] = { id: `d-b${i}a`, kind: "borrow-cat", categoryId: to, period: per, amount, peer: from, txId: `d-bt${i}`, at };
+    adjustments[`d-b${i}b`] = { id: `d-b${i}b`, kind: "borrow-cat", categoryId: from, period: per, amount: -amount, peer: to, txId: `d-bt${i}`, at }; };
+  if(now.getMonth() >= 2){ borrow(2, "d-food", "d-fun", 1200); borrow(1, "d-food", "d-home", 800); borrow(1, "d-fun", "d-food", 500); }
   const wishes = {
     "d-w1": { id: "d-w1", name: "降噪耳機", url: "", categoryId: "d-fun", need: "want", price: 6990, deadline: "", note: "", addedOn: ago(2), createdAt: stamp(ago(2)) },
     "d-w2": { id: "d-w2", name: "電動牙刷", url: "", categoryId: "d-home", need: "need", price: 1290, deadline: ago(-20), note: "", addedOn: ago(12), createdAt: stamp(ago(12)) },
@@ -4586,7 +4626,7 @@ function demoLedger(){
     "d-f3": { id: "d-f3", name: "午餐便當", type: "expense", categoryId: "d-food", amount: 110, title: "便當", note: "", uses: 15, createdAt: 3, order: 2 }
   };
   return { settings: { ...state.settings, currency: "TWD", onboarded: true, startedOn: histFrom, cycleStartDay: 1, lastBackupAt: stamp(ago(20)) },
-    categories, recurring, runs, months, installments, jars, wishes, favorites, adjustments: {}, closings: {} };
+    categories, recurring, runs, months, installments, jars, wishes, favorites, adjustments, closings: {} };
 }
 function backupJson(){ return JSON.stringify({ app: "慢慢花手帳", version: 2, exportedAt: new Date().toISOString(), data: state }, null, 1); }
 async function doExport(){
@@ -4637,6 +4677,8 @@ document.addEventListener("toggle", e => { if(e.target.classList?.contains("inst
 document.addEventListener("click", e => {
   const nf = e.target.closest("[data-nwf]");
   if(nf && !nf.closest(".sheet")){ openNwTagger(viewPeriod, nf.dataset.nwf); return; }
+  const bw = e.target.closest("[data-borrow]");
+  if(bw && !bw.closest(".sheet")){ openBorrowList(bw.dataset.borrow, +bw.dataset.y); return; }
   const dov = e.target.closest("[data-dother]");
   if(dov){ donutOther = !donutOther; const row = $(".dother"), sub = $("#dsub");
     if(row && sub){ row.setAttribute("aria-expanded", donutOther); sub.hidden = !donutOther; if(donutOther && dov.tagName !== "BUTTON") sub.scrollIntoView({ block: "nearest", behavior: "smooth" }); }

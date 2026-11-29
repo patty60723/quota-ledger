@@ -801,6 +801,47 @@ await test("記一筆裡的快速記帳：從月曆點過去的日子新增，�
   ok(rec.length === 1, "在記一筆裡改了日期再點快速記帳，沒有記到改的那天");
   return p;
 });
+await test("超支向其他類別借：有年度預算的排在後面，第一個選項是沒有年度預算的", async () => {
+  const d = structuredClone(FIXTURE);
+  // 娛樂 is over by 500 (see 預算進度). 日常 has the most left but a yearly limit; 交通 has less left and none
+  d.categories["c-d"] = { id: "c-d", name: "日常", type: "expense", monthlyLimit: 8000, yearlyLimit: 90000, warn: true, toPool: true, sort: 10, archived: false };
+  d.categories["c-m"] = { id: "c-m", name: "交通", type: "expense", monthlyLimit: 3000, warn: true, toPool: true, sort: 11, archived: false };
+  const p = await openApp({ data: d });
+  await p.$eval('[data-overcat="c-fun"]', e => e.click()); await p.waitForTimeout(250);
+  const opts = await p.$$eval("#o-cat option", l => l.map(o => o.innerText.replace(/\s+/g, " ")));
+  const names = opts.map(t => t.split("（")[0]);
+  ok(names.join() === "餐飲,交通,日常", `借款對象的順序是「${names.join()}」，有年度預算的日常應該在最後`);
+  ok(/有年度預算/.test(opts[2]) && !/年度/.test(opts[0]) && !/年度/.test(opts[1]), `選項文字是「${opts.join(" / ")}」`);
+  ok(await p.$eval("#o-cat", e => e.options[e.selectedIndex].value) === "c-food", "預設選到的不是沒有年度預算、剩最多的餐飲");
+  return p;
+});
+
+await test("類別間借款統計：預算進度頁列出今年各類別借了多少、幾個月、平均、跟誰借；點進去看明細", async () => {
+  const d = structuredClone(FIXTURE);
+  const adj = (id, cat, period, amount, peer) => d.adjustments[id] = { id, kind: "borrow-cat", categoryId: cat, period, amount, peer, txId: "t-none", at: new Date(period + "-20T10:00:00").getTime() };
+  d.adjustments = {};
+  adj("b1", "c-food", "2026-09", 1000, "c-fun"); adj("b2", "c-fun", "2026-09", -1000, "c-food");
+  adj("b3", "c-food", "2026-08", 500, "c-fun");  adj("b4", "c-fun", "2026-08", -500, "c-food");
+  d.adjustments.n1 = { id: "n1", kind: "borrow-next", categoryId: "c-food", period: "2026-09", amount: 300, txId: "t-none", at: 1 };   // borrowed from next month, not from a category: not counted
+  d.adjustments.n2 = { id: "n2", kind: "pool", categoryId: "c-food", period: "2026-08", amount: 200, txId: "t-none", at: 1 };         // from 已節省結餘: not counted
+  adj("b5", "c-fun", "2025-12", 700, "c-food");  adj("b6", "c-food", "2025-12", -700, "c-fun");   // last year: not counted in 2026
+  const p = await openApp({ data: d });
+  await p.click('[data-tab="report"]'); await p.click('[data-rseg="budget"]'); await p.waitForTimeout(250);
+  const rows = await p.$$eval("#borrow-stat .bc", l => l.map(e => e.innerText.replace(/\s+/g, " ")));
+  ok(rows.length === 1 && /餐飲 1,500/.test(rows[0]), `借款統計是「${rows.join(" / ")}」`);
+  ok(/2 個月有借 · 平均每次 750 · 本期 1,000/.test(rows[0]) && /主要跟娛樂借 1,500/.test(rows[0]), `餐飲那列是「${rows[0]}」`);
+  ok(!/借出/.test(rows[0]), "餐飲沒有借出，卻寫了借出");
+  await p.click('[data-borrow="c-food"]'); await p.waitForTimeout(200);
+  const sheet = await text(p, ".sheet");
+  ok(/共借了 NT\$ ?1,500，2 個月有借/.test(sheet) && /9 月 · 跟娛樂借/.test(sheet) && /8 月 · 跟娛樂借/.test(sheet), `明細是「${sheet}」`);
+  await p.click(".sheet [data-x]"); await p.waitForTimeout(150);
+  // the same page for a ledger that never borrowed: no section
+  const q = await openApp({ data: FIXTURE });
+  await q.click('[data-tab="report"]'); await q.click('[data-rseg="budget"]'); await q.waitForTimeout(200);
+  ok(!(await q.$("#borrow-stat")), "沒有借過款還顯示借款統計");
+  await q.context().close();
+  return p;
+});
 await test("深色模式、320 寬度：各分頁沒有錯誤", async () => {
   const p = await openApp({ width: 320, theme: "dark" });
   for(const t of ["home", "list", "wish", "report"]){ await p.click(`[data-tab="${t}"]`); await p.waitForTimeout(100); }
