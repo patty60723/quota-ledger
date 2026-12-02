@@ -1424,6 +1424,7 @@ header.top .srch + .more{margin-left:0}
 .utabs button:active{transform:none}
 .utabs.rseg + .section{margin-top:var(--space-5)}
 
+.skiprow{margin:12px 0;display:grid;gap:8px}.skiprow .sk{display:flex;align-items:center;justify-content:space-between;gap:12px}.skiprow b{font-size:13px;color:var(--muted)}
 /* ---------- unified spec (v84): one size per component type ----------
    type: body 14/1.65 · page title 28/700 · section 16/700 · row name 14/600 · row amount 16/600 · row meta 12 · button 14/600 · sheet input 16
    space: gutter 20 (16 under 360) · home sections 24 · inside 12/16 · quick-add gap 8
@@ -3839,6 +3840,7 @@ function openRecurring(r){
   const isNew = !r; const now = new Date();
   r = r ? {...r} : { id: uid(), title: "", amount: null, type: "expense", categoryId: null, day: 5, active: true, startMonth: `${now.getFullYear()}-${pad(now.getMonth()+1)}` };
   let confirmDel = false;
+  const skippedRuns = isNew ? [] : Object.keys(state.runs).filter(k => k.startsWith(r.id + "_") && state.runs[k] && state.runs[k].status === "skipped").sort().reverse();
   const catOpts = type => cats(type).map(c=>`<option value="${esc(c.id)}" ${c.id===r.categoryId?"selected":""}>${esc(c.name)}</option>`).join("");
   openSheet(`<div class="hd"><h2>${isNew?"新增固定收支":"編輯固定收支"}</h2><button class="btn ghost" data-x>關閉</button></div>
     <div class="fields">
@@ -3856,6 +3858,7 @@ function openRecurring(r){
       <label class="opt"><span class="k"><b>全部算在繳費那個月</b><span>照錢實際出去的那天記，繳費那個月一次扣完</span></span><input type="radio" name="r-spread" value="0" ${r.spread === false ? "checked" : ""}></label>
     </div>
     <label class="toggle"><input type="checkbox" id="r-active" ${r.active?"checked":""}>啟用</label>
+    ${skippedRuns.length ? `<div class="skiprow" id="r-skipped"><b>已略過的月份</b>${skippedRuns.map(k => `<div class="sk"><span>${k.slice(-7, -3)} 年 ${+k.slice(-2)} 月</span><button type="button" class="btn small" data-unskip="${esc(k)}">取消略過</button></div>`).join("")}</div>` : ""}
     <div class="rowbtns">${isNew?"":`<button class="btn danger" data-del>刪除</button>`}<button class="btn primary" data-save>儲存</button></div>`, sheet => {
     // 從哪個月開始 and 預算怎麼算 only matter for items that aren't monthly
     const syncFreq = () => { const n = +$("#r-every", sheet).value; $("#r-startrow", sheet).hidden = n === 1; $("#r-spreadrow", sheet).hidden = n === 1 || $("#r-type", sheet).value !== "expense"; };
@@ -3868,6 +3871,9 @@ function openRecurring(r){
     drawNw(); $("#r-cat", sheet).addEventListener("change", drawNw);
     $("[data-x]", sheet).addEventListener("click", closeSheet);
     $("#r-type", sheet).addEventListener("change", e => { $("#r-cat", sheet).innerHTML = catOpts(e.target.value); $("#r-nwrow", sheet).hidden = e.target.value !== "expense"; drawNw(); });
+    sheet.querySelectorAll("[data-unskip]").forEach(b => b.addEventListener("click", () => {
+      delDoc("runs", b.dataset.unskip); const row = b.closest(".sk"), box = row.parentNode; row.remove(); if(!box.querySelector(".sk")) box.remove();
+      render(); toast("已取消略過，回到待確認"); }));
     const del = $("[data-del]", sheet);
     del && del.addEventListener("click", () => { if(!confirmDel){ confirmDel = true; del.textContent = "確定刪除"; return; } put.recDel(r.id); closeSheet(); render(); toast("已刪除"); });
     $("[data-save]", sheet).addEventListener("click", () => {
@@ -4734,7 +4740,7 @@ document.addEventListener("click", e => {
   if(el.dataset.jar){ openJar(state.jars[el.dataset.jar]); return; }
   if(el.dataset.confirm || el.dataset.skip){
     const key = el.dataset.confirm || el.dataset.skip; const item = pendingRecurring().find(x => x.key===key); if(!item) return;
-    if(el.dataset.skip){ put.run(key, {status:"skipped", at: Date.now()}); render(); toast("這個月已略過"); return; }
+    if(el.dataset.skip){ put.run(key, {status:"skipped", at: Date.now()}); render(); toast("這個月已略過", [["復原", () => { delDoc("runs", key); render(); toast("已取消略過，回到待確認"); }]]); return; }
     const v = amtOf(document.getElementById("pa-"+key)?.value);
     if(!v){ toast("請輸入金額"); return; }
     confirmRun(item, v); render();

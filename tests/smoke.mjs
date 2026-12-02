@@ -213,6 +213,28 @@ await test("固定收支：全部處理完，上方提示消失", async () => {
   return p;
 });
 
+await test("取消略過：編輯固定收支列出已略過的月份，按取消後回到待確認；略過後的提示也能復原", async () => {
+  const d = structuredClone(FIXTURE);
+  d.runs["r-phone_2026-09"] = { status: "confirmed", at: 1 }; d.runs["r-water_2026-08"] = { status: "skipped", at: 1 };
+  const p = await openApp({ data: d });
+  await p.click('[data-act="more"]'); await p.click('[data-m="fixed"]'); await p.waitForTimeout(150);
+  ok(!(await p.$(".recgo")), "略過後不該有待確認提示");
+  await p.click('[data-rec="r-water"]'); await p.waitForTimeout(200);
+  ok(/2026 年 8 月/.test(await text(p, "#r-skipped")), `已略過的月份：${await text(p, "#r-skipped")}`);
+  await p.click('[data-unskip="r-water_2026-08"]'); await p.waitForTimeout(200);
+  ok(!(await p.$("#r-skipped")), "取消後這一區應該消失");
+  ok(!("r-water_2026-08" in (await stored(p)).runs), "紀錄應該被移除");
+  await p.click("#sheet [data-x], .sheet [data-x]"); await p.waitForTimeout(200);
+  ok(/有 1 筆固定收支待確認/.test(await text(p, ".recgo")), `提示是「${await text(p, ".recgo")}」`);
+  // skipping from 今天 offers an immediate undo
+  await p.click('[data-tab="home"]'); await p.waitForTimeout(200);
+  await p.click('[data-skip="r-water_2026-08"]'); await p.waitForTimeout(200);
+  ok(!(await p.$('[data-skip="r-water_2026-08"]')), "略過後這筆應該消失");
+  await p.click(".toastbtn"); await p.waitForTimeout(200);
+  ok(await p.$('[data-skip="r-water_2026-08"]'), "按復原後這筆應該回來");
+  return p;
+});
+
 await test("導覽：每一步都能跟著走完，亮的是對的東西，點亮處以外沒反應，不會改到資料", async () => {
   const p = await openApp();
   const before = JSON.stringify((await stored(p)).months);
